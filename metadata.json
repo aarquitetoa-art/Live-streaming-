@@ -1,0 +1,6 @@
+{
+  "name": "LIVE GLOBAL",
+  "description": "Plataforma internacional de transmissões ao vivo multiplataforma com streaming WebRTC, chat em tempo real, economia virtual e moderação global.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: live-global-web-api
+  labels:
+    app: live-global
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: live-global
+  template:
+    metadata:
+      labels:
+        app: live-global
+    spec:
+      containers:
+        - name: live-global
+          image: ghcr.io/live-global/platform:latest
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: live-global-secrets
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: live-global-service
+spec:
+  selector:
+    app: live-global
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 3000
+  type: LoadBalancer
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: live-global-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: live-global-web-api
+  minReplicas: 3
+  maxReplicas: 25
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

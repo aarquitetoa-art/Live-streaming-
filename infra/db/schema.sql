@@ -1,0 +1,93 @@
+-- LIVE GLOBAL PostgreSQL 16 Reference Schema
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGSERIAL PRIMARY KEY,
+  uid VARCHAR(128) NOT NULL UNIQUE,
+  username VARCHAR(32) NOT NULL UNIQUE,
+  display_name VARCHAR(60) NOT NULL,
+  email VARCHAR(254) NOT NULL,
+  bio VARCHAR(240) NOT NULL DEFAULT '',
+  avatar_url VARCHAR(500) NOT NULL DEFAULT '',
+  country VARCHAR(4) NOT NULL DEFAULT 'BR',
+  language VARCHAR(5) NOT NULL DEFAULT 'pt',
+  role VARCHAR(16) NOT NULL DEFAULT 'creator',
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS follows (
+  follower_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  following_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (follower_uid, following_uid)
+);
+
+CREATE TABLE IF NOT EXISTS blocks (
+  blocker_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  blocked_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (blocker_uid, blocked_uid)
+);
+
+CREATE TABLE IF NOT EXISTS live_rooms (
+  id VARCHAR(128) PRIMARY KEY,
+  host_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  title VARCHAR(120) NOT NULL,
+  category VARCHAR(24) NOT NULL,
+  country VARCHAR(4) NOT NULL,
+  language VARCHAR(5) NOT NULL,
+  visibility VARCHAR(16) NOT NULL DEFAULT 'public',
+  status VARCHAR(16) NOT NULL DEFAULT 'live',
+  viewer_count INTEGER NOT NULL DEFAULT 0,
+  likes_count INTEGER NOT NULL DEFAULT 0,
+  allow_guests BOOLEAN NOT NULL DEFAULT TRUE,
+  quality_preset VARCHAR(12) NOT NULL DEFAULT 'auto',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallets (
+  user_uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  coin_balance BIGINT NOT NULL DEFAULT 0 CHECK (coin_balance >= 0),
+  creator_earnings_cents BIGINT NOT NULL DEFAULT 0 CHECK (creator_earnings_cents >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id VARCHAR(128) PRIMARY KEY,
+  user_uid VARCHAR(128) NOT NULL REFERENCES users(uid),
+  counterparty_uid VARCHAR(128) NOT NULL,
+  room_id VARCHAR(128) NOT NULL,
+  tx_type VARCHAR(24) NOT NULL,
+  amount_coins INTEGER NOT NULL CHECK (amount_coins >= 0),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+  status VARCHAR(16) NOT NULL DEFAULT 'completed',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id VARCHAR(128) PRIMARY KEY,
+  reporter_uid VARCHAR(128) NOT NULL REFERENCES users(uid),
+  target_uid VARCHAR(128) NOT NULL REFERENCES users(uid),
+  room_id VARCHAR(128) NOT NULL,
+  reason VARCHAR(32) NOT NULL,
+  details VARCHAR(500) NOT NULL DEFAULT '',
+  status VARCHAR(16) NOT NULL DEFAULT 'open',
+  reviewed_by VARCHAR(128),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  actor_uid VARCHAR(128) NOT NULL,
+  actor_email VARCHAR(254) NOT NULL,
+  action VARCHAR(80) NOT NULL,
+  entity_type VARCHAR(40) NOT NULL,
+  entity_id VARCHAR(128) NOT NULL,
+  details VARCHAR(500) NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
