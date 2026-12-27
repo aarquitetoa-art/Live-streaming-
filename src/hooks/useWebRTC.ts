@@ -63,6 +63,8 @@ export function useWebRTC({
   const [activeGiftOverlay, setActiveGiftOverlay] = useState<GiftOverlayEvent | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const mySocketIdRef = useRef<string | null>(null);
+  const roomPeersRef = useRef<Set<string>>(new Set());
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
@@ -113,6 +115,38 @@ export function useWebRTC({
     [],
   );
 
+  const sendOfferToPeer = useCallback(
+    async (targetSocketId: string) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const pc = createPeerConnection(targetSocketId);
+      const stream = localStreamRef.current;
+      if (stream) {
+        const existingSenders = pc.getSenders();
+        for (const track of stream.getTracks()) {
+          const alreadySending = existingSenders.some((s) => s.track?.id === track.id);
+          if (!alreadySending) {
+            pc.addTrack(track, stream);
+          }
+        }
+      }
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(
+          JSON.stringify({
+            type: 'webrtc:offer',
+            targetSocketId,
+            payload: pc.localDescription,
+          }),
+        );
+      } catch {
+        // Ignore negotiation race
+      }
+    },
+    [createPeerConnection],
+  );
+
   // Load STUN/ICE config from backend
   useEffect(() => {
     let active = true;
@@ -129,7 +163,7 @@ export function useWebRTC({
     };
   }, []);
 
-  // Capture local camera/microphone when hosting
+  // Capture local camera/microphone when hosting and renegotiate with peers already in room
   useEffect(() => {
     if (!isHost) return;
     let cancelled = false;
@@ -148,6 +182,13 @@ export function useWebRTC({
         localStreamRef.current = stream;
         setLocalStream(stream);
         setMediaError(null);
+
+        // Push camera/mic tracks to any viewers who already joined before permission was granted
+        for (const targetSocketId of roomPeersRef.current) {
+          if (targetSocketId !== mySocketIdRef.current) {
+            void sendOfferToPeer(targetSocketId);
+          }
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Permissão de câmera/microfone não concedida.';
@@ -165,15 +206,22 @@ export function useWebRTC({
       }
       setLocalStream(null);
     };
-  }, [isHost, qualityPreset]);
+  }, [isHost, qualityPreset, sendOfferToPeer]);
 
   // Connect WebSocket signaling hub for the active room
   useEffect(() => {
     if (!roomId) return;
     let mounted = true;
+    let joinedSent = false;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
     wsRef.current = ws;
+
+    const joinRoomNow = () => {
+      if (joinedSent || !mounted || ws.readyState !== WebSocket.OPEN) return;
+      joinedSent = true;
+      ws.send(JSON.stringify({ type: 'room:join', roomId, isHost }));
+    };
 
     ws.onopen = async () => {
       if (!mounted) return;
@@ -183,11 +231,14 @@ export function useWebRTC({
         try {
           const token = await user.getIdToken();
           ws.send(JSON.stringify({ type: 'auth', token, displayName }));
+          // Fallback join in case auth ack takes too long
+          setTimeout(joinRoomNow, 1500);
+          return;
         } catch {
           // Continue in spectator mode
         }
       }
-      ws.send(JSON.stringify({ type: 'room:join', roomId, isHost }));
+      joinRoomNow();
     };
 
     ws.onmessage = async (event) => {
@@ -200,22 +251,31 @@ export function useWebRTC({
       }
 
       const type = String(msg.type || '');
-      if (type === 'room:presence') {
+      if (type === 'ws:welcome' && typeof msg.socketId === 'string') {
+        mySocketIdRef.current = msg.socketId;
+      } else if (type === 'auth:ok' || type === 'auth:error') {
+        // Wait for auth verification to complete before joining so server recognizes isHost accurately
+        joinRoomNow();
+      } else if (type === 'room:presence') {
         setLiveViewerCount(Math.max(1, Number(msg.viewerCount || 1)));
-      } else if (type === 'webrtc:peer-joined' && isHost && typeof msg.socketId === 'string') {
-        const pc = createPeerConnection(msg.socketId);
-        try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          ws.send(
-            JSON.stringify({
-              type: 'webrtc:offer',
-              targetSocketId: msg.socketId,
-              payload: pc.localDescription,
-            }),
-          );
-        } catch {
-          // Ignore negotiation race
+        if (Array.isArray(msg.peers)) {
+          const nextPeers = new Set<string>();
+          for (const p of msg.peers) {
+            if (p && typeof p === 'object' && typeof (p as { socketId?: unknown }).socketId === 'string') {
+              const sid = (p as { socketId: string }).socketId;
+              nextPeers.add(sid);
+              // If I'm the host with an active camera and notice a viewer without a peer connection yet, offer stream
+              if (isHost && localStreamRef.current && sid !== mySocketIdRef.current && !peerConnectionsRef.current.has(sid)) {
+                void sendOfferToPeer(sid);
+              }
+            }
+          }
+          roomPeersRef.current = nextPeers;
+        }
+      } else if (type === 'webrtc:peer-joined' && typeof msg.socketId === 'string') {
+        roomPeersRef.current.add(msg.socketId);
+        if (isHost) {
+          void sendOfferToPeer(msg.socketId);
         }
       } else if (type === 'webrtc:offer' && typeof msg.fromSocketId === 'string' && msg.payload) {
         const pc = createPeerConnection(msg.fromSocketId);
@@ -252,6 +312,7 @@ export function useWebRTC({
           }
         }
       } else if (type === 'webrtc:peer-left' && typeof msg.socketId === 'string') {
+        roomPeersRef.current.delete(msg.socketId);
         const pc = peerConnectionsRef.current.get(msg.socketId);
         if (pc) {
           pc.close();
@@ -293,6 +354,8 @@ export function useWebRTC({
 
     return () => {
       mounted = false;
+      roomPeersRef.current.clear();
+      mySocketIdRef.current = null;
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'room:leave' }));
       }
@@ -301,7 +364,7 @@ export function useWebRTC({
       closeAllPeers();
       setRemoteStream(null);
     };
-  }, [roomId, isHost, displayName, createPeerConnection, closeAllPeers]);
+  }, [roomId, isHost, displayName, createPeerConnection, closeAllPeers, sendOfferToPeer]);
 
   const toggleMic = useCallback(() => {
     const stream = localStreamRef.current;

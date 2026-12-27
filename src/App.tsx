@@ -38,6 +38,7 @@ import {
   fetchPublicRooms,
   seedOfficialCatalog,
   sendVirtualGift,
+  subscribePublicRooms,
   toggleBlockUser,
   toggleFavoriteRoom,
   toggleFollowUser,
@@ -114,7 +115,40 @@ function OrbisLiveApp() {
   useEffect(() => {
     void testFirestoreConnection();
     void refreshPublicDiscovery();
+    const unsubRooms = subscribePublicRooms((liveRooms) => {
+      setRooms(liveRooms);
+      setLoadingFeed(false);
+    }, 40);
+    return () => {
+      unsubRooms();
+    };
   }, [refreshPublicDiscovery]);
+
+  // Support deep links like /?room=ROOM_ID when people share a live
+  useEffect(() => {
+    if (activeRoom || rooms.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const linkedRoomId = params.get('room');
+    if (!linkedRoomId) return;
+    const matched = rooms.find((r) => r.id === linkedRoomId && r.status === 'live');
+    if (matched) {
+      setActiveRoom(matched);
+    }
+  }, [rooms, activeRoom]);
+
+  const openRoom = useCallback((room: LiveRoom) => {
+    setActiveRoom(room);
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', room.id);
+    window.history.replaceState({}, '', url.toString());
+  }, []);
+
+  const closeRoom = useCallback(() => {
+    setActiveRoom(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', url.toString());
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -161,7 +195,7 @@ function OrbisLiveApp() {
 
   const handleSignOut = async () => {
     await logOut();
-    setActiveRoom(null);
+    closeRoom();
     setPage('home');
   };
 
@@ -207,7 +241,7 @@ function OrbisLiveApp() {
     }
     const created = await createLiveRoom(profile, input);
     await refreshPublicDiscovery();
-    setActiveRoom(created);
+    openRoom(created);
   };
 
   const handleSendGift = async (room: LiveRoom, giftSlug: string) => {
@@ -239,7 +273,7 @@ function OrbisLiveApp() {
   };
 
   const handleNavigate = (target: AppPage) => {
-    setActiveRoom(null);
+    closeRoom();
     if ((target === 'messages' || target === 'wallet' || target === 'profile') && !profile) {
       void handleSignIn();
       return;
@@ -375,13 +409,13 @@ function OrbisLiveApp() {
             hostFollowersCount={activeHostProfile?.followersCount ?? 0}
             isFollowingHost={followingIds.includes(activeRoom.hostId)}
             blockedIds={blockedIds}
-            onBack={() => setActiveRoom(null)}
+            onBack={closeRoom}
             onToggleFollow={handleToggleFollow}
             onToggleBlock={handleToggleBlock}
             onSendGift={handleSendGift}
             onOpenCoinSheet={() => setCoinSheetOpen(true)}
             onRoomEnded={() => {
-              setActiveRoom(null);
+              closeRoom();
               void refreshPublicDiscovery();
               showToast('Transmissão encerrada.');
             }}
@@ -399,7 +433,7 @@ function OrbisLiveApp() {
             favoriteRoomIds={favoriteRoomIds}
             unreadNotifications={unreadNotifications}
             loading={loadingFeed}
-            onOpenRoom={(r) => setActiveRoom(r)}
+            onOpenRoom={openRoom}
             onToggleFollow={handleToggleFollow}
             onToggleFavorite={handleToggleFavorite}
             onOpenGoLive={() => (profile ? setGoLiveOpen(true) : void handleSignIn())}

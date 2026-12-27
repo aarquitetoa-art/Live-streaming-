@@ -8,6 +8,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -15,6 +16,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import {
   GIFT_CATALOG,
@@ -379,6 +381,26 @@ export async function fetchPublicRooms(maxCount = 40): Promise<LiveRoom[]> {
   }
 }
 
+export function subscribePublicRooms(
+  onUpdate: (rooms: LiveRoom[]) => void,
+  maxCount = 40,
+): Unsubscribe {
+  const q = query(
+    collection(db, 'rooms'),
+    where('visibility', '==', 'public'),
+    limit(maxCount),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LiveRoom, 'id'>) })));
+    },
+    () => {
+      // Non-fatal fallback; keep existing rooms
+    },
+  );
+}
+
 export async function fetchMyFollowingIds(uid: string): Promise<string[]> {
   try {
     const q = query(
@@ -609,6 +631,27 @@ export async function fetchRoomMessages(roomId: string): Promise<RoomMessageReco
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages`);
   }
+}
+
+export function subscribeRoomMessages(
+  roomId: string,
+  onUpdate: (messages: RoomMessageRecord[]) => void,
+): Unsubscribe {
+  const q = query(
+    collection(db, 'rooms', roomId, 'messages'),
+    where('roomId', '==', roomId),
+    orderBy('createdAt', 'asc'),
+    limit(60),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoomMessageRecord, 'id'>) })));
+    },
+    () => {
+      // Non-fatal fallback; WebSocket chat still active
+    },
+  );
 }
 
 export async function upsertRoomGuest(

@@ -11,6 +11,7 @@ import {
   PhoneOff,
   Plus,
   Send,
+  Share2,
   Signal,
   UserCheck,
   Users,
@@ -23,9 +24,9 @@ import { useWebRTC, type LiveChatItem } from '../hooks/useWebRTC.ts';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import { authFetch } from '../lib/firebase.ts';
 import {
-  fetchRoomMessages,
   sendRoomChatMessage,
   submitModerationReport,
+  subscribeRoomMessages,
   updateLiveRoomSettings,
   upsertRoomGuest,
   type LiveRoom,
@@ -147,29 +148,48 @@ export function LiveRoomView({
   }, [remoteStream]);
 
   useEffect(() => {
-    let active = true;
-    fetchRoomMessages(room.id)
-      .then((rows) => {
-        if (!active) return;
-        setPersistedMessages(
-          rows.map((m) => ({
-            id: m.id,
-            senderId: m.senderId,
-            senderName: m.senderName,
-            senderAvatar: m.senderAvatar,
-            body: m.body,
-            type: m.type,
-            giftSlug: m.giftSlug,
-            giftCoins: m.giftCoins,
-            createdAt: m.createdAt?.toDate().toISOString() ?? new Date().toISOString(),
-          })),
-        );
-      })
-      .catch(() => {});
+    const unsub = subscribeRoomMessages(room.id, (rows) => {
+      setPersistedMessages(
+        rows.map((m) => ({
+          id: m.id,
+          senderId: m.senderId,
+          senderName: m.senderName,
+          senderAvatar: m.senderAvatar,
+          body: m.body,
+          type: m.type,
+          giftSlug: m.giftSlug,
+          giftCoins: m.giftCoins,
+          createdAt: m.createdAt?.toDate().toISOString() ?? new Date().toISOString(),
+        })),
+      );
+    });
     return () => {
-      active = false;
+      unsub();
     };
   }, [room.id]);
+
+  const handleShareRoom = async () => {
+    const shareUrl = `${window.location.origin}/?room=${encodeURIComponent(room.id)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: room.title,
+          text: `Assista ao vivo com ${room.hostName} no Orbis Live!`,
+          url: shareUrl,
+        });
+        return;
+      }
+      await navigator.clipboard.writeText(shareUrl);
+      setStatusFeedback('Link da live copiado! Envie para quem quiser assistir.');
+    } catch {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setStatusFeedback('Link da live copiado!');
+      } catch {
+        setStatusFeedback(`Compartilhe: ${shareUrl}`);
+      }
+    }
+  };
 
   const mergedMessages = [...persistedMessages];
   for (const liveMsg of liveChatMessages) {
@@ -378,6 +398,15 @@ export function LiveRoomView({
                 <option value="480p" className="bg-[#0F1820]">480p</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleShareRoom()}
+              aria-label="Compartilhar live"
+              className="h-9 w-9 rounded-full bg-black/45 hover:bg-teal-500/30 backdrop-blur-xl border border-white/15 text-teal-200 flex items-center justify-center transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
 
             <button
               type="button"

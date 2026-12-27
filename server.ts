@@ -22,7 +22,7 @@ const translateLimiter = new SlidingWindowRateLimiter(30, 60_000);
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    service: 'live-global-api',
+    service: 'orbis-live-api',
     timestamp: new Date().toISOString(),
   });
 });
@@ -97,5 +97,5 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`LIVE GLOBAL server listening on http://0.0.0.0:${PORT}`);
+  console.log(`Orbis Live server listening on http://0.0.0.0:${PORT}`);
 });
